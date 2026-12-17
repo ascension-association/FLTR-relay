@@ -1,0 +1,47 @@
+name: relay
+# The relay runs on amd64 VPSes. Its build stage cross-compiles natively.
+platform: linux/amd64
+
+source:
+  # def:     build an Apptainer definition file (infrastructure as code)
+  # overlay: `ramekin shell` into the base image; changes persist in overlay.img
+  mode: def
+  def: relay.def
+  # Overlay mode only (unused here).
+  base: docker://cgr.dev/chainguard/wolfi-base:latest
+  overlay: overlay.img
+  overlay_size_mb: 1024
+
+scan:
+  # Severity at which `ramekin publish` refuses to ship: negligible|low|medium|high|critical|none
+  fail_on: high
+  # Accepted risks, e.g. CVE-2024-12345
+  ignore: []
+
+alerts:
+  # Webhook that receives CVE alerts (Slack, Discord, Mattermost, ntfy, ...).
+  webhook: ""
+  min_severity: high
+
+# The relay's own keys, separate from the appliance's: a compromised relay
+# can't decrypt appliance releases.
+signing:
+  key: keys/ramekin-sign.key
+  pubkey: keys/ramekin-sign.pub
+
+encryption:
+  # age recipients that can decrypt releases. `ramekin keys generate` adds
+  # the fleet key.
+  recipients_file: keys/recipients.txt
+
+releases:
+  # Relays download releases anonymously from this public repository (images
+  # are encrypted; their names and sizes are visible). Immutable releases
+  # must be on in its settings.
+  github: ascension-association/FLTR-relay
+  # Branch holding the channel manifests relays poll: relay/<channel>.json,
+  # written by `ramekin publish` and `ramekin promote`. Pull after a publish.
+  branch: main
+  token_env: GITHUB_TOKEN
+
+channels: [stable]

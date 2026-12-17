@@ -4,7 +4,7 @@ FLTR's relay lets a parent's phone reach the family's FLTR appliance from anywhe
 
 The relay only forwards encrypted streams. It can't read them, holds no family data and keeps no logs; its only state is its key and some counters in memory.
 
-This repository is at phase 1 of the relay test: the relay and a test client, run as plain programs. Phase 2 packages the relay with [Ramekin](https://github.com/ascension-association/ramekin) on gokrazy.
+This repository is at phase 2 of the relay test. Phase 1 ran the relay and a test client as plain programs. Phase 2 packages the relay with [Ramekin](https://github.com/ascension-association/ramekin) on gokrazy, so a relay runs a read-only OS and updates itself from signed releases.
 
 ## What's here
 
@@ -13,6 +13,9 @@ This repository is at phase 1 of the relay test: the relay and a test client, ru
 | `cmd/relay`     | The relay server.                                                                                           |
 | `cmd/relaytest` | The test client: a home side that stands in for the appliance, and an away side that stands in for a phone. |
 | `internal/`     | The relay, the probe protocol, key files and the libp2p options both programs share.                        |
+| `ramekin.yaml`  | The Ramekin project: platform, CVE policy, keys and where releases are published.                           |
+| `relay.def`     | The container image Ramekin builds: the static relay and Chainguard's base files, no shell or libc.         |
+| `keys/`         | The project's public signing key and release recipients. The secret keys stay out of git.                   |
 
 ## How it's built
 
@@ -89,6 +92,63 @@ The journal shows the relay's peer ID and addresses, each ending in `/p2p/<peer 
 | `-max-circuits`            | `16`        | Most relayed connections open to one peer.                                |
 | `-stats`                   | `10m`       | How often to print counters; `0` prints them only on `SIGUSR1`.           |
 | `-version`                 |             | Print the version and exit.                                               |
+
+## Run on gokrazy with Ramekin
+
+The relay's own Ramekin keys sign and encrypt its releases. They're separate from the appliance's, so a compromised relay can't decrypt appliance releases. Keep `keys/ramekin-sign.key` and `keys/fleet.agekey` backed up offline: without them no relay can be updated again.
+
+Build the image and scan it (`ramekin build` needs [Apptainer](https://apptainer.org), `syft` and `grype`):
+
+```sh
+ramekin build
+```
+
+Make the relay's gokrazy instance once, with a health check on the relay's port so a release that doesn't start the relay is rolled back:
+
+```sh
+ramekin device init -target amd64 -health-tcp 127.0.0.1:4001 relay
+```
+
+This writes `~/gokrazy/relay/config.json`, which holds secrets and stays out of git. Edit it before building a disk image:
+
+- **Close the device API.** In the ramekind package's `/etc/ramekin/device.json`, set `"listen": "127.0.0.1:8095"`. A relay has only public addresses and never needs `ramekin push`; it takes updates by polling its channel. gokrazy's own web interface listens only on private addresses, so on a relay it isn't reachable at all.
+- **Static addressing.** VPSes often have a static address rather than DHCP. Give gokrazy's DHCP client the address as JSON instead, with the netmask base64-encoded (`////gA==` is /25, `////AA==` is /24):
+
+  ```json
+  "github.com/gokrazy/gokrazy/cmd/dhcp": {
+    "CommandLineFlags": [
+      "-static_network_config={\"IP\":\"192.0.2.10\",\"Netmask\":\"////gA==\",\"Router\":\"192.0.2.1\",\"DNS\":[\"4.150.168.57\",\"104.197.28.121\"]}"
+    ]
+  }
+  ```
+
+  The DNS servers are [Safe Surfer](https://safesurfer.io/)'s, as on the appliance.
+
+- **gokrazy fork.** Like the firmware, pin gokrazy to the fork with the test-boot fix, in `~/gokrazy/relay/builddir/github.com/gokrazy/gokrazy/go.mod`:
+
+  ```
+  replace github.com/gokrazy/gokrazy => github.com/ben-auo/gokrazy v0.0.0-20261207165830-b962ba05b587
+  ```
+
+Build a disk image and format its `/perm` partition, where ramekind keeps releases and the relay keeps its key. `gok` prints the `mkfs.ext4` command with the right offset:
+
+```sh
+gok --parent_dir ~/gokrazy -i relay overwrite --full relay.img --target_storage_bytes=4294967296
+mkfs.ext4 -F -E offset=<offset> relay.img <blocks>
+```
+
+gokrazy's `mkfs` package would format `/perm` on first boot instead, but it also formats it whenever `/perm` fails to mount, so it's left out.
+
+To try it locally, boot the image in QEMU with a virtio disk and network, as on a KVM VPS. The static address must then match QEMU's network (`10.0.2.15/24`, router `10.0.2.2`):
+
+```sh
+qemu-system-x86_64 -enable-kvm -m 1024 -display none \
+  -drive file=relay.img,format=raw,if=virtio \
+  -netdev user,id=n0,hostfwd=tcp:127.0.0.1:18181-:8181,hostfwd=udp:127.0.0.1:14001-:4001,hostfwd=tcp:127.0.0.1:14001-:4001 \
+  -device virtio-net-pci,netdev=n0
+```
+
+In QEMU the gokrazy web interface is at `http://127.0.0.1:18181/`, with the password in `config.json`.
 
 ## Measure with relaytest
 

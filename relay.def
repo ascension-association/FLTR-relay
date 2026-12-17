@@ -1,0 +1,44 @@
+# Apptainer definition file for the relay. `ramekin build` builds it for the
+# platform in ramekin.yaml.
+
+# Build stage: runs on the workstation's architecture and cross-compiles the
+# relay, a static Go binary, for the device ({{ TARGETARCH }}).
+Bootstrap: docker
+From: cgr.dev/chainguard/wolfi-base:latest
+Stage: build
+
+%files
+    go.mod /src/
+    go.sum /src/
+    cmd /src/
+    internal /src/
+
+%post
+    set -eu
+    apk add --no-cache go
+    # /cache persists between builds, as build/cache in the repository. Its
+    # own go.mod keeps `go test ./...` and `go mod tidy` there from reading the
+    # module cache as part of the relay. go.mod may ask for a newer Go than
+    # Wolfi's, which GOTOOLCHAIN=auto downloads.
+    [ -f /cache/go.mod ] || printf 'module cache\n' > /cache/go.mod
+    export GOMODCACHE=/cache/go/mod GOCACHE=/cache/go/build GOTOOLCHAIN=auto
+    cd /src
+    CGO_ENABLED=0 GOOS=linux GOARCH={{ TARGETARCH }} \
+        go build -trimpath -ldflags '-s -w' -o /relay ./cmd/relay
+
+# Final stage: what runs on the device. ramekind reads the one-line
+# runscript itself and needs no shell, so the image holds only the static
+# relay and Chainguard's base files (CA certificates, time zones): no libc,
+# shell or package manager.
+Bootstrap: docker
+From: cgr.dev/chainguard/static:latest
+Stage: final
+
+%files from build
+    /relay /usr/bin/fltr-relay
+
+%runscript
+    # ramekind runs this on the device, with the host's network. The key in
+    # /data survives updates and rollbacks, so the relay's peer ID stays the
+    # same. Counters go to the container log (`ramekin logs`).
+    exec /usr/bin/fltr-relay -key /data/relay.key "$@"

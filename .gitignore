@@ -3,3 +3,10 @@
 /relaytest
 # Identity keys: each machine makes its own
 *.key
+# Ramekin
+/build/
+/.ramekin/
+# Secret keys. Public keys (*.pub, recipients.txt) are safe to commit.
+/keys/*.agekey
+/keys/devices/
+/overlay.img
