@@ -1,0 +1,5 @@
+# Built binaries
+/relay
+/relaytest
+# Identity keys: each machine makes its own
+*.key
