@@ -8,14 +8,15 @@ This repository is at phase 2 of the relay test. Phase 1 ran the relay and a tes
 
 ## What's here
 
-| Path            | What it is                                                                                                  |
-| --------------- | ----------------------------------------------------------------------------------------------------------- |
-| `cmd/relay`     | The relay server.                                                                                           |
-| `cmd/relaytest` | The test client: a home side that stands in for the appliance, and an away side that stands in for a phone. |
-| `internal/`     | The relay, the probe protocol, key files and the libp2p options both programs share.                        |
-| `ramekin.yaml`  | The Ramekin project: platform, CVE policy, keys and where releases are published.                           |
-| `relay.def`     | The container image Ramekin builds: the static relay and Chainguard's base files, no shell or libc.         |
-| `keys/`         | The project's public signing key and release recipients. The secret keys stay out of git.                   |
+| Path            | What it is                                                                                                      |
+| --------------- | --------------------------------------------------------------------------------------------------------------- |
+| `cmd/relay`     | The relay server.                                                                                               |
+| `cmd/relaytest` | The test client: a home side that stands in for the appliance, and an away side that stands in for a phone.     |
+| `internal/`     | The relay, the probe protocol, key files and the libp2p options both programs share.                            |
+| `ramekin.yaml`  | The Ramekin project: platform, CVE policy, keys and where releases are published.                               |
+| `relay.def`     | The container image Ramekin builds: the static relay and Chainguard's base files, no shell or libc.             |
+| `keys/`         | The project's public signing key and release recipients. The secret keys stay out of git.                       |
+| `relay/`        | The channel manifests relays poll, written by `ramekin publish` and `ramekin promote`. Don't edit them by hand. |
 
 ## How it's built
 
@@ -29,14 +30,14 @@ This repository is at phase 2 of the relay test. Phase 1 ran the relay and a tes
 Build it for the server:
 
 ```sh
-GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o relay ./cmd/relay
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o fltr-relay ./cmd/relay
 ```
 
 On a Debian server, as root, give it its own user and directory, and copy the binary to `/usr/local/bin/fltr-relay`:
 
 ```sh
 useradd --system --home-dir /var/lib/fltr-relay --create-home --shell /usr/sbin/nologin fltr-relay
-install -m 0755 relay /usr/local/bin/fltr-relay
+install -m 0755 fltr-relay /usr/local/bin/fltr-relay
 ```
 
 QUIC wants larger UDP buffers than Linux's defaults:

@@ -1,6 +1,7 @@
 # Built binaries
-/relay
+/fltr-relay
 /relaytest
+/relaytest-android
 # Identity keys: each machine makes its own
 *.key
 # Ramekin
