@@ -26,3 +26,6 @@ jobs:
         run: |
           GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/relay
           GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./cmd/relay
+      # go-libp2p's wlynxg/anet only links for Android with -checklinkname=0.
+      - name: Build relaytest for Android
+        run: GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build -ldflags=-checklinkname=0 ./cmd/relaytest

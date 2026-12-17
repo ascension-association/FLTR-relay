@@ -181,6 +181,23 @@ It connects to home through the relay, then sends a probe every 5 seconds for 2 
 | `-port`         | both | `0` (any free port)  | Port to listen on.                                    |
 | `-no-holepunch` | both |                      | Never try a direct connection.                        |
 
+### On an Android phone
+
+The away side can run on the phone itself, in [Termux](https://termux.dev). Build it for Android on the workstation. go-libp2p's wlynxg/anet library, which works around Android's network restrictions, only links with `-checklinkname=0`:
+
+```sh
+GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build -ldflags=-checklinkname=0 -o relaytest-android ./cmd/relaytest
+```
+
+Copy it to the phone, then into Termux's home directory and run it from there. Android won't run programs from shared storage such as Downloads:
+
+```sh
+cp ~/storage/downloads/relaytest-android ~/   # after termux-setup-storage
+chmod +x ~/relaytest-android
+```
+
+For a mobile-data run, turn Wi-Fi off first. Android doesn't let apps list the phone's addresses, so go-libp2p would log `failed to resolve local interface addresses` every minute. The Android build drops that one message: the phone learns its public address from the relay, which is all hole punching needs.
+
 ## Develop
 
 ```sh
