@@ -12,6 +12,7 @@ This repository is at phase 2 of the relay test. Phase 1 ran the relay and a tes
 | --------------- | --------------------------------------------------------------------------------------------------------------- |
 | `cmd/relay`     | The relay server.                                                                                               |
 | `cmd/relaytest` | The test client: a home side that stands in for the appliance, and an away side that stands in for a phone.     |
+| `cmd/staticv6`  | A gokrazy package that sets a static IPv6 address and route, for VPSes without router advertisements.           |
 | `internal/`     | The relay, the probe protocol, key files and the libp2p options both programs share.                            |
 | `ramekin.yaml`  | The Ramekin project: platform, CVE policy, keys and where releases are published.                               |
 | `relay.def`     | The container image Ramekin builds: the static relay and Chainguard's base files, no shell or libc.             |
@@ -124,6 +125,14 @@ This writes `~/gokrazy/relay/config.json`, which holds secrets and stays out of 
   ```
 
   The DNS servers are [Safe Surfer](https://safesurfer.io/)'s, as on the appliance.
+
+- **Static IPv6.** gokrazy sets up IPv6 only from router advertisements, and hosts that assign static IPv6 (RackNerd among them) don't send usable ones. Add [`cmd/staticv6`](cmd/staticv6) to the instance's packages with the address and gateway. It turns off router advertisements and autoconfiguration on the interface, adds the address and default route, and checks them every 30 seconds:
+
+  ```json
+  "github.com/ascension-association/FLTR-relay/cmd/staticv6": {
+    "CommandLineFlags": ["-iface=eth0", "-addr=2001:db8:0:23::2/64", "-gateway=2001:db8:0:23::1"]
+  }
+  ```
 
 - **gokrazy fork.** Like the firmware, pin gokrazy to the fork with the test-boot fix, in `~/gokrazy/relay/builddir/github.com/gokrazy/gokrazy/go.mod`:
 
