@@ -208,6 +208,8 @@ chmod +x ~/relaytest-android
 
 For a mobile-data run, turn Wi-Fi off first. Android doesn't let apps list the phone's addresses, so go-libp2p would log `failed to resolve local interface addresses` every minute. The Android build drops that one message: the phone learns its public address from the relay, which is all hole punching needs.
 
+Android also has no `/etc/resolv.conf`, which Go's own resolver needs, so the Android build sends DNS lookups to Safe Surfer's resolvers. That's what lets `-relay /dns/relay.fltr.us/...` work on the phone.
+
 ## Develop
 
 ```sh
