@@ -38,7 +38,9 @@ Stage: final
     /relay /usr/bin/fltr-relay
 
 %runscript
-    # ramekind runs this on the device, with the host's network. The key in
-    # /data survives updates and rollbacks, so the relay's peer ID stays the
-    # same. Counters go to the container log (`ramekin logs`).
-    exec /usr/bin/fltr-relay -key /data/relay.key "$@"
+    # ramekind runs this on the device, as root with the host's network. The
+    # key in /data survives updates and rollbacks, so the relay's peer ID stays
+    # the same. /data/ipv6.json, if there, holds this relay's static IPv6
+    # address, which the relay sets itself. Counters go to the container log
+    # (`ramekin logs`).
+    exec /usr/bin/fltr-relay -key /data/relay.key -ipv6-config /data/ipv6.json "$@"

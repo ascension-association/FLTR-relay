@@ -3,9 +3,15 @@
 //
 // It keeps no logs on disk. Every -stats interval, and on SIGUSR1, it prints
 // its counters to standard output.
+//
+// With -ipv6-config, it also gives the machine a static IPv6 address from
+// that file, for hosts that assign static IPv6 and send no router
+// advertisements. On a ramekin relay the file is /data/ipv6.json, so each
+// relay keeps its own address while running the same release.
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"log"
@@ -18,6 +24,7 @@ import (
 	"github.com/ascension-association/FLTR-relay/internal/hostopts"
 	"github.com/ascension-association/FLTR-relay/internal/keyfile"
 	"github.com/ascension-association/FLTR-relay/internal/relay"
+	"github.com/ascension-association/FLTR-relay/internal/staticv6"
 	"github.com/ascension-association/FLTR-relay/internal/version"
 )
 
@@ -33,12 +40,25 @@ func main() {
 	flag.IntVar(&res.MaxReservations, "max-reservations", res.MaxReservations, "most peers holding a reservation at once")
 	flag.IntVar(&res.MaxReservationsPerIP, "max-reservations-per-ip", res.MaxReservationsPerIP, "most reservations from one IP address")
 	flag.IntVar(&res.MaxCircuits, "max-circuits", res.MaxCircuits, "most relayed connections open to one peer")
+	ipv6Config := flag.String("ipv6-config", "", "JSON file with a static IPv6 address to set: {\"iface\", \"address\", \"gateway\"}; a missing file leaves IPv6 alone")
 	statsEvery := flag.Duration("stats", 10*time.Minute, "how often to print counters (0: only on SIGUSR1)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(version.Version)
 		return
+	}
+
+	if *ipv6Config != "" {
+		c, ok, err := staticv6.Load(*ipv6Config)
+		switch {
+		case err != nil:
+			log.Fatal(err)
+		case ok:
+			go staticv6.Keep(context.Background(), c, 30*time.Second, log.Printf)
+		default:
+			log.Printf("no %s; IPv6 left as the system set it", *ipv6Config)
+		}
 	}
 
 	key, err := keyfile.Load(*keyPath)

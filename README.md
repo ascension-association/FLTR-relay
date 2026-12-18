@@ -12,7 +12,7 @@ This repository is at phase 2 of the relay test. Phase 1 ran the relay and a tes
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `cmd/relay`     | The relay server.                                                                                                                      |
 | `cmd/relaytest` | The test client: a home side that stands in for the appliance, an away side that stands in for a phone, and a check of the live relay. |
-| `cmd/staticv6`  | A gokrazy package that sets a static IPv6 address and route, for VPSes without router advertisements.                                  |
+| `cmd/staticv6`  | Sets a static IPv6 address and route, for VPSes without router advertisements. The relay does the same itself with `-ipv6-config`.     |
 | `internal/`     | The relay, the probe protocol, key files and the libp2p options both programs share.                                                   |
 | `ramekin.yaml`  | The Ramekin project: platform, CVE policy, keys and where releases are published.                                                      |
 | `relay.def`     | The container image Ramekin builds: the static relay and Chainguard's base files, no shell or libc.                                    |
@@ -81,19 +81,20 @@ The journal shows the relay's peer ID and addresses, each ending in `/p2p/<peer 
 
 ### Relay flags
 
-| Flag                       | Default     | What it does                                                              |
-| -------------------------- | ----------- | ------------------------------------------------------------------------- |
-| `-key`                     | `relay.key` | Identity key file, created if missing. It fixes the relay's peer ID.      |
-| `-port`                    | `4001`      | Port for QUIC (UDP) and TCP, on every IPv4 and IPv6 address.              |
-| `-listen`                  |             | Comma-separated multiaddrs to listen on, in place of `-port`.             |
-| `-announce`                |             | Comma-separated multiaddrs to tell peers, in place of the listening ones. |
-| `-circuit-duration`        | `10m`       | Longest a relayed connection lasts before it's reset.                     |
-| `-circuit-data`            | `1048576`   | Most bytes relayed each way on one connection before it's reset.          |
-| `-max-reservations`        | `128`       | Most peers holding a reservation at once.                                 |
-| `-max-reservations-per-ip` | `8`         | Most reservations from one IP address.                                    |
-| `-max-circuits`            | `16`        | Most relayed connections open to one peer.                                |
-| `-stats`                   | `10m`       | How often to print counters; `0` prints them only on `SIGUSR1`.           |
-| `-version`                 |             | Print the version and exit.                                               |
+| Flag                       | Default     | What it does                                                                 |
+| -------------------------- | ----------- | ---------------------------------------------------------------------------- |
+| `-key`                     | `relay.key` | Identity key file, created if missing. It fixes the relay's peer ID.         |
+| `-port`                    | `4001`      | Port for QUIC (UDP) and TCP, on every IPv4 and IPv6 address.                 |
+| `-listen`                  |             | Comma-separated multiaddrs to listen on, in place of `-port`.                |
+| `-announce`                |             | Comma-separated multiaddrs to tell peers, in place of the listening ones.    |
+| `-circuit-duration`        | `10m`       | Longest a relayed connection lasts before it's reset.                        |
+| `-circuit-data`            | `1048576`   | Most bytes relayed each way on one connection before it's reset.             |
+| `-max-reservations`        | `128`       | Most peers holding a reservation at once.                                    |
+| `-max-reservations-per-ip` | `8`         | Most reservations from one IP address.                                       |
+| `-max-circuits`            | `16`        | Most relayed connections open to one peer.                                   |
+| `-ipv6-config`             |             | JSON file with a static IPv6 address to set (see below); missing: no change. |
+| `-stats`                   | `10m`       | How often to print counters; `0` prints them only on `SIGUSR1`.              |
+| `-version`                 |             | Print the version and exit.                                                  |
 
 ## Run on gokrazy with Ramekin
 
@@ -126,13 +127,17 @@ This writes `~/gokrazy/relay/config.json`, which holds secrets and stays out of 
 
   The DNS servers are [Safe Surfer](https://safesurfer.io/)'s, as on the appliance.
 
-- **Static IPv6.** gokrazy sets up IPv6 only from router advertisements, and hosts that assign static IPv6 (RackNerd among them) don't send usable ones. Add [`cmd/staticv6`](cmd/staticv6) to the instance's packages with the address and gateway. It turns off router advertisements and autoconfiguration on the interface, adds the address and default route as soon as the link is up, and checks them every 30 seconds:
+- **Static IPv6.** gokrazy sets up IPv6 only from router advertisements, and hosts that assign static IPv6 (RackNerd among them) don't send usable ones. The relay sets the address itself, from `/data/ipv6.json` on the device (`/perm/ramekin/data/ipv6.json`), so each relay keeps its own address while running the same release and firmware:
 
   ```json
-  "github.com/ascension-association/FLTR-relay/cmd/staticv6": {
-    "CommandLineFlags": ["-iface=eth0", "-addr=2001:db8:0:23::2/64", "-gateway=2001:db8:0:23::1"]
+  {
+    "iface": "eth0",
+    "address": "2001:db8:0:23::2/64",
+    "gateway": "2001:db8:0:23::1"
   }
   ```
+
+  It turns off router advertisements and autoconfiguration on the interface, adds the address and default route as soon as the link is up, and checks them every 30 seconds. ramekind runs the relay as root with the host's network, which is what lets it. Without the file, the relay leaves IPv6 alone.
 
 - **gokrazy fork.** Like the firmware, pin gokrazy to the fork with the test-boot fix, in `~/gokrazy/relay/builddir/github.com/gokrazy/gokrazy/go.mod`:
 
@@ -159,6 +164,19 @@ qemu-system-x86_64 -enable-kvm -m 1024 -display none \
 ```
 
 In QEMU the gokrazy web interface is at `http://127.0.0.1:18181/`, with the password in `config.json`.
+
+### Firmware updates
+
+With firmware updates, a relay pulls new OS images (kernel, gokrazy, ramekind and its settings) from the `relay-firmware` channel, as it pulls releases, so a VPS's rescue mode is needed only for its first install. ramekind takes firmware only on a claimed device, and claiming goes over the device API, which a relay keeps on loopback. So the claim happens in QEMU, posing as the VPS, and only the identity it creates goes to the VPS:
+
+1. In the VPS's rescue mode, read its hardware UUID: `cat /sys/class/dmi/id/product_uuid`. A claimed device's identity is bound to it.
+2. Boot the relay's image in QEMU with `-uuid <that UUID>` and `"listen": ":8095"`, forward port 8095, and claim it: `ramekin device claim relay http://127.0.0.1:18095`. Commit the new line in `keys/recipients.txt`.
+3. From the claimed disk's `/perm`, keep `ramekin/identity/` and `gokr-pw.txt` (`debugfs -R "rdump /ramekin/identity out"` reads them without mounting).
+4. Make the fleet instance with `ramekin firmware init --from relay`. It keeps the relay's settings, including the loopback `listen`, and runs only ramekind, so static IPv6 comes from `/data/ipv6.json`.
+5. Build its disk image, then in rescue mode write the boot and root partitions (the image's first 1104 MiB), leaving `/perm` with `relay.key` in place, and put the identity on `/perm`.
+6. `ramekin firmware publish --version <n>` publishes firmware; the relay installs it with a test boot and goes back to the old image if it doesn't come up healthy. The kernel has no second copy, so try each firmware in QEMU with `ramekin firmware push` first.
+
+If the host ever changes the VPS's UUID, ramekind refuses the identity: the relay keeps running its release but takes no updates until it's claimed again.
 
 ## Measure with relaytest
 
