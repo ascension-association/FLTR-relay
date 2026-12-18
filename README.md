@@ -126,7 +126,7 @@ This writes `~/gokrazy/relay/config.json`, which holds secrets and stays out of 
 
   The DNS servers are [Safe Surfer](https://safesurfer.io/)'s, as on the appliance.
 
-- **Static IPv6.** gokrazy sets up IPv6 only from router advertisements, and hosts that assign static IPv6 (RackNerd among them) don't send usable ones. Add [`cmd/staticv6`](cmd/staticv6) to the instance's packages with the address and gateway. It turns off router advertisements and autoconfiguration on the interface, adds the address and default route, and checks them every 30 seconds:
+- **Static IPv6.** gokrazy sets up IPv6 only from router advertisements, and hosts that assign static IPv6 (RackNerd among them) don't send usable ones. Add [`cmd/staticv6`](cmd/staticv6) to the instance's packages with the address and gateway. It turns off router advertisements and autoconfiguration on the interface, adds the address and default route as soon as the link is up, and checks them every 30 seconds:
 
   ```json
   "github.com/ascension-association/FLTR-relay/cmd/staticv6": {

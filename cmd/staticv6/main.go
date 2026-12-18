@@ -3,8 +3,9 @@
 // IPv4 (dhcp -static_network_config) and IPv6 only from router
 // advertisements. Hosts such as RackNerd assign static IPv6 and want router
 // advertisements ignored, so staticv6 turns off accept_ra and autoconf on
-// the interface, then adds the address and the route. It checks them again
-// every 30 seconds, since a link that goes down and up loses them.
+// the interface, then adds the address and the route. Until that works it
+// retries every second; then it checks them every 30 seconds, since a link
+// that goes down and up loses them.
 //
 //	staticv6 -iface eth0 -addr 2607:5dc0:0:23::358a:4724/64 -gateway 2607:5dc0:0:23::1
 package main
@@ -43,14 +44,16 @@ func main() {
 	last := ""
 	for {
 		msg := "configured " + pfx.String() + " via " + gw.String() + " on " + *iface
+		wait := *every
 		if err := ensure(*iface, pfx, gw); err != nil {
 			msg = err.Error()
+			wait = time.Second // at boot, the link comes up a moment later
 		}
 		if msg != last { // log changes, not every check
 			log.Print(msg)
 			last = msg
 		}
-		time.Sleep(*every)
+		time.Sleep(wait)
 	}
 }
 
