@@ -187,6 +187,10 @@ func check(ctx context.Context, args []string) error {
 		return err
 	}
 	log.Printf("reservation on the relay")
+	// The relay says what it runs in its user agent (release, firmware, ramekind).
+	if av, err := h.Peerstore().Get(r.ID, "AgentVersion"); err == nil {
+		log.Printf("relay runs %v", av)
+	}
 	const interval = 2 * time.Second
 	rep, err := relaytest.RunAway(ctx, relaytest.AwayConfig{
 		Relay: r, Home: h.ID(), Duration: time.Duration(*probes-1)*interval + interval/2,

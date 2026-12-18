@@ -217,6 +217,8 @@ It connects to home through the relay, then sends a probe every 5 seconds for 2 
 relaytest check -relay /dns4/relay.fltr.us/udp/4001/quic-v1/p2p/<relay peer ID>
 ```
 
+It also prints what the relay runs, from the relay's libp2p user agent: `relay runs fltr-relay/0.2.1 firmware/1.0.1 ramekind/v0.4.6`. The relay asks ramekind for the firmware and ramekind versions at startup over the agent socket in its container (ramekind v0.4.6 and later), since its device API is on loopback only; a firmware update reboots it, so the line is always current. `firmware-pending/<version>` shows firmware waiting for its test boot. Anyone who connects to the relay can read this line, as they could its release version before.
+
 The `relay-check` workflow runs it every 15 minutes against relay.fltr.us, over QUIC and over TCP, and GitHub emails whoever last changed its schedule when a run fails. GitHub's runners have no IPv6, so the workflow checks IPv4 only. GitHub turns off scheduled workflows in a repository with no activity for 60 days; Renovate's updates keep this one active.
 
 ### On an Android phone

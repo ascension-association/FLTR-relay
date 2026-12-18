@@ -23,6 +23,7 @@ import (
 
 	"github.com/ascension-association/FLTR-relay/internal/hostopts"
 	"github.com/ascension-association/FLTR-relay/internal/keyfile"
+	"github.com/ascension-association/FLTR-relay/internal/ramekin"
 	"github.com/ascension-association/FLTR-relay/internal/relay"
 	"github.com/ascension-association/FLTR-relay/internal/staticv6"
 	"github.com/ascension-association/FLTR-relay/internal/version"
@@ -65,6 +66,16 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	// What the device runs, for peers to read in the user agent (relaytest
+	// check prints it): the relay's API is on loopback only.
+	agent := "fltr-relay/" + version.Version
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	if v, err := ramekin.Get(ctx, ""); err != nil {
+		log.Printf("versions from ramekind: %v", err)
+	} else {
+		agent = ramekin.UserAgent(version.Version, v)
+	}
+	cancel()
 	addrs := hostopts.ListenAddrs(*port)
 	if *listen != "" {
 		addrs = split(*listen)
@@ -74,14 +85,14 @@ func main() {
 		Listen:    addrs,
 		Announce:  split(*announce),
 		Resources: res,
-		UserAgent: "fltr-relay/" + version.Version,
+		UserAgent: agent,
 	})
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer s.Close()
 
-	log.Printf("fltr-relay %s, peer ID %s", version.Version, s.Host.ID())
+	log.Printf("%s, peer ID %s", agent, s.Host.ID())
 	log.Printf("circuits: %s and %d bytes each way", res.Limit.Duration, res.Limit.Data)
 	for _, a := range s.Addrs() {
 		log.Printf("address %s", a)
