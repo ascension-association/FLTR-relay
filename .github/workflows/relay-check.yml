@@ -1,0 +1,31 @@
+name: relay-check
+# Every 15 minutes, check that the live relay at relay.fltr.us carries traffic:
+# relaytest check reserves a slot on it and sends probes through it, over QUIC
+# and over TCP. A failed run emails whoever last changed this schedule.
+# GitHub's runners are IPv4 only, so IPv6 isn't checked here.
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RELAY_ID: 12D3KooWR7gedpitda16WRhgbLBWqM5XHrmz8EzBLScJSSrrxo8V
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go build -o relaytest ./cmd/relaytest
+      - name: QUIC
+        run: ./relaytest check -relay "/dns4/relay.fltr.us/udp/4001/quic-v1/p2p/$RELAY_ID"
+      - name: TCP
+        if: ${{ !cancelled() }}
+        run: ./relaytest check -relay "/dns4/relay.fltr.us/tcp/4001/p2p/$RELAY_ID"

@@ -8,16 +8,16 @@ This repository is at phase 2 of the relay test. Phase 1 ran the relay and a tes
 
 ## What's here
 
-| Path            | What it is                                                                                                      |
-| --------------- | --------------------------------------------------------------------------------------------------------------- |
-| `cmd/relay`     | The relay server.                                                                                               |
-| `cmd/relaytest` | The test client: a home side that stands in for the appliance, and an away side that stands in for a phone.     |
-| `cmd/staticv6`  | A gokrazy package that sets a static IPv6 address and route, for VPSes without router advertisements.           |
-| `internal/`     | The relay, the probe protocol, key files and the libp2p options both programs share.                            |
-| `ramekin.yaml`  | The Ramekin project: platform, CVE policy, keys and where releases are published.                               |
-| `relay.def`     | The container image Ramekin builds: the static relay and Chainguard's base files, no shell or libc.             |
-| `keys/`         | The project's public signing key and release recipients. The secret keys stay out of git.                       |
-| `relay/`        | The channel manifests relays poll, written by `ramekin publish` and `ramekin promote`. Don't edit them by hand. |
+| Path            | What it is                                                                                                                             |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `cmd/relay`     | The relay server.                                                                                                                      |
+| `cmd/relaytest` | The test client: a home side that stands in for the appliance, an away side that stands in for a phone, and a check of the live relay. |
+| `cmd/staticv6`  | A gokrazy package that sets a static IPv6 address and route, for VPSes without router advertisements.                                  |
+| `internal/`     | The relay, the probe protocol, key files and the libp2p options both programs share.                                                   |
+| `ramekin.yaml`  | The Ramekin project: platform, CVE policy, keys and where releases are published.                                                      |
+| `relay.def`     | The container image Ramekin builds: the static relay and Chainguard's base files, no shell or libc.                                    |
+| `keys/`         | The project's public signing key and release recipients. The secret keys stay out of git.                                              |
+| `relay/`        | The channel manifests relays poll, written by `ramekin publish` and `ramekin promote`. Don't edit them by hand.                        |
 
 ## How it's built
 
@@ -190,6 +190,16 @@ It connects to home through the relay, then sends a probe every 5 seconds for 2 
 | `-key`          | home | `relaytest-home.key` | Identity key file, created if missing.                |
 | `-port`         | both | `0` (any free port)  | Port to listen on.                                    |
 | `-no-holepunch` | both |                      | Never try a direct connection.                        |
+
+### Check the live relay
+
+`relaytest check` runs both sides in one process: it reserves a slot on the relay with a fresh key, then sends 3 probes to itself through the relay, with hole punching off. It exits non-zero if any probe doesn't get through, so it works as a monitor:
+
+```sh
+relaytest check -relay /dns4/relay.fltr.us/udp/4001/quic-v1/p2p/<relay peer ID>
+```
+
+The `relay-check` workflow runs it every 15 minutes against relay.fltr.us, over QUIC and over TCP, and GitHub emails whoever last changed its schedule when a run fails. GitHub's runners have no IPv6, so the workflow checks IPv4 only. GitHub turns off scheduled workflows in a repository with no activity for 60 days; Renovate's updates keep this one active.
 
 ### On an Android phone
 
