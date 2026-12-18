@@ -5,6 +5,7 @@ go 1.27.5
 require (
 	github.com/libp2p/go-libp2p v0.53.0
 	github.com/multiformats/go-multiaddr v0.16.1
+	golang.org/x/sys v0.50.0
 )
 
 require (
@@ -87,7 +88,6 @@ require (
 	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/telemetry v0.0.0-20261111153349-cdaf7e97dd7b // indirect
 	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
