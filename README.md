@@ -171,9 +171,9 @@ With firmware updates, a relay pulls new OS images (kernel, gokrazy, ramekind an
 
 1. In the VPS's rescue mode, read its hardware UUID: `cat /sys/class/dmi/id/product_uuid`. A claimed device's identity is bound to it.
 2. Boot the relay's image in QEMU with `-uuid <that UUID>` and `"listen": ":8095"`, forward port 8095, and claim it: `ramekin device claim relay http://127.0.0.1:18095`. Commit the new line in `keys/recipients.txt`.
-3. From the claimed disk's `/perm`, keep `ramekin/identity/` and `gokr-pw.txt` (`debugfs -R "rdump /ramekin/identity out"` reads them without mounting).
+3. From the claimed disk's `/perm`, keep `ramekin/identity/` and `gokr-pw.txt` (`debugfs -R "rdump /ramekin/identity out"` reads them without mounting). Keep them somewhere that survives a reboot, not `/tmp`: the identity's private keys exist nowhere else, and losing them means claiming again.
 4. Make the fleet instance with `ramekin firmware init --from relay`. It keeps the relay's settings, including the loopback `listen`, and runs only ramekind, so static IPv6 comes from `/data/ipv6.json`.
-5. Build its disk image, then in rescue mode write the boot and root partitions (the image's first 1104 MiB), leaving `/perm` with `relay.key` in place, and put the identity on `/perm`.
+5. Build its disk image, then in rescue mode write the boot and root partitions, leaving `/perm` with `relay.key` in place, and put the identity on `/perm`. Write the partitions one by one (`dd` the image's partitions 1 to 3 to `/dev/vda1`–`vda3`), never the image's first 1104 MiB whole: that includes its partition table, which shrinks `/perm` back to the image's size. Rescue mode's e2fsprogs and kernel are too old for `/perm` (made with `orphan_file`), so bring static e2fsprogs 1.47 and write the files with `debugfs -w`: remove the old ones in one session, run `e2fsck -fy`, then write the new ones in another (one session doing both can leave two files sharing a block).
 6. `ramekin firmware publish --version <n>` publishes firmware; the relay installs it with a test boot and goes back to the old image if it doesn't come up healthy. The kernel has no second copy, so try each firmware in QEMU with `ramekin firmware push` first.
 
 If the host ever changes the VPS's UUID, ramekind refuses the identity: the relay keeps running its release but takes no updates until it's claimed again.
