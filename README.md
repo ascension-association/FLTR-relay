@@ -128,7 +128,12 @@ This writes `~/gokrazy/relay/config.json`, which holds secrets and stays out of 
   The file is `/data/ipv4.json` to the relay, with the netmask base64-encoded (`////gA==` is /25, `////AA==` is /24):
 
   ```json
-  {"IP":"192.0.2.10","Netmask":"////gA==","Router":"192.0.2.1","DNS":["4.150.168.57","104.197.28.121"]}
+  {
+    "IP": "192.0.2.10",
+    "Netmask": "////gA==",
+    "Router": "192.0.2.1",
+    "DNS": ["4.150.168.57", "104.197.28.121"]
+  }
   ```
 
   The DNS servers are [Safe Surfer](https://safesurfer.io/)'s, as on the appliance. gokrazy mounts `/perm` before it starts the network, but if the file is missing or invalid the relay has no IPv4 at all, so the relay looks after it: at startup, if the file is missing or invalid, it saves the setup it's running with. Its user agent ends `ipv4-config/ok` once the file is good, or `ipv4-config/missing` if it couldn't save it. Firmware that reads the file must only reach relays that report `ok`. On a new relay, write the file to `/perm` with its identity (see below).
