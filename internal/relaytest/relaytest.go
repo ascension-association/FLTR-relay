@@ -28,31 +28,12 @@ import (
 // Logf prints a progress line.
 type Logf func(format string, args ...any)
 
-// ParseRelay reads a relay's addresses, each ending in /p2p/<peer ID>, all of
-// the same relay.
-func ParseRelay(addrs []string) (peer.AddrInfo, error) {
-	var mas []ma.Multiaddr
-	for _, s := range addrs {
-		a, err := ma.NewMultiaddr(s)
-		if err != nil {
-			return peer.AddrInfo{}, fmt.Errorf("relay address %q: %w", s, err)
-		}
-		mas = append(mas, a)
-	}
-	infos, err := peer.AddrInfosFromP2pAddrs(mas...)
-	if err != nil {
-		return peer.AddrInfo{}, fmt.Errorf("relay address: %w", err)
-	}
-	if len(infos) != 1 {
-		return peer.AddrInfo{}, errors.New("relay addresses must all name the same relay, ending in /p2p/<peer ID>")
-	}
-	return infos[0], nil
-}
-
 // HomeConfig sets up the home side.
 type HomeConfig struct {
-	Key   crypto.PrivKey
-	Relay peer.AddrInfo
+	Key crypto.PrivKey
+	// Relays to hold a reservation on: every one of them, as the appliance
+	// would, so the home side stays reachable if one relay is down.
+	Relays []peer.AddrInfo
 	// Port to listen on (0: any free port).
 	Port int
 	Log  Logf
@@ -60,7 +41,7 @@ type HomeConfig struct {
 	NoHolePunch bool
 }
 
-// StartHome starts the home side: it holds a reservation on the relay and
+// StartHome starts the home side: it holds a reservation on each relay and
 // answers probes.
 func StartHome(cfg HomeConfig) (host.Host, error) {
 	opts := append(hostopts.Base(),
@@ -68,7 +49,7 @@ func StartHome(cfg HomeConfig) (host.Host, error) {
 		libp2p.ListenAddrStrings(hostopts.ListenAddrs(cfg.Port)...),
 		// Behave like an appliance behind a home router: rely on the relay.
 		libp2p.ForceReachabilityPrivate(),
-		libp2p.EnableAutoRelayWithStaticRelays([]peer.AddrInfo{cfg.Relay}, autorelay.WithBootDelay(0)),
+		libp2p.EnableAutoRelayWithStaticRelays(cfg.Relays, autorelay.WithBootDelay(0), autorelay.WithNumRelays(len(cfg.Relays))),
 		libp2p.DisableMetrics(),
 	)
 	if !cfg.NoHolePunch {
@@ -79,10 +60,14 @@ func StartHome(cfg HomeConfig) (host.Host, error) {
 		return nil, err
 	}
 	probe.Serve(h)
+	relays := map[peer.ID]bool{}
+	for _, r := range cfg.Relays {
+		relays[r.ID] = true
+	}
 	if cfg.Log != nil {
 		h.Network().Notify(&network.NotifyBundle{
 			ConnectedF: func(_ network.Network, c network.Conn) {
-				if c.RemotePeer() != cfg.Relay.ID {
+				if !relays[c.RemotePeer()] {
 					cfg.Log("connection from %s: %s", short(c.RemotePeer()), probe.PathOf(c))
 				}
 			},
@@ -91,24 +76,32 @@ func StartHome(cfg HomeConfig) (host.Host, error) {
 	return h, nil
 }
 
-// WaitCircuit waits until h has a relay address and returns its relay
-// addresses.
-func WaitCircuit(ctx context.Context, h host.Host) ([]ma.Multiaddr, error) {
+// WaitCircuit waits until h has relay addresses through want relays, and
+// returns its relay addresses. When ctx ends first, it returns those it has,
+// with an error if there are none.
+func WaitCircuit(ctx context.Context, h host.Host, want int) ([]ma.Multiaddr, error) {
 	t := time.NewTicker(200 * time.Millisecond)
 	defer t.Stop()
 	for {
 		var circuit []ma.Multiaddr
+		through := map[string]bool{}
 		for _, a := range h.Addrs() {
 			if _, err := a.ValueForProtocol(ma.P_CIRCUIT); err == nil {
 				circuit = append(circuit, a)
+				if id, err := a.ValueForProtocol(ma.P_P2P); err == nil {
+					through[id] = true
+				}
 			}
 		}
-		if len(circuit) > 0 {
+		if len(through) >= want {
 			return circuit, nil
 		}
 		select {
 		case <-ctx.Done():
-			return nil, fmt.Errorf("no reservation on the relay: %w", ctx.Err())
+			if len(circuit) > 0 {
+				return circuit, nil
+			}
+			return nil, fmt.Errorf("no reservation on a relay: %w", ctx.Err())
 		case <-t.C:
 		}
 	}
@@ -146,8 +139,10 @@ func short(p peer.ID) string {
 
 // AwayConfig sets up the away side.
 type AwayConfig struct {
-	Relay peer.AddrInfo
-	Home  peer.ID
+	// Relays the home side may hold a reservation on: the away side tries
+	// to reach it through any of them.
+	Relays []peer.AddrInfo
+	Home   peer.ID
 	// Duration is how long to keep probing; Interval is the time between
 	// probes.
 	Duration, Interval time.Duration
@@ -158,7 +153,7 @@ type AwayConfig struct {
 
 // Report is what the away side measured.
 type Report struct {
-	// RelayConnect is how long connecting to the relay took.
+	// RelayConnect is how long connecting to the first relay took.
 	RelayConnect time.Duration
 	// HomeConnect is how long the relayed connection to home took after that.
 	HomeConnect time.Duration
@@ -223,7 +218,7 @@ func (r Report) Median(relayed bool) (time.Duration, int) {
 	return rtts[len(rtts)/2], len(rtts)
 }
 
-// RunAway connects to home through the relay and probes it until the
+// RunAway connects to home through a relay and probes it until the
 // duration is up or ctx ends.
 func RunAway(ctx context.Context, cfg AwayConfig) (Report, error) {
 	logf := cfg.Log
@@ -268,25 +263,30 @@ func RunAway(ctx context.Context, cfg AwayConfig) (Report, error) {
 
 	var rep Report
 	start := time.Now()
-	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	err = h.Connect(cctx, cfg.Relay)
-	cancel()
-	if err != nil {
-		return rep, fmt.Errorf("connect to relay: %w", err)
-	}
-	rep.RelayConnect = time.Since(start)
-	logf("connected to relay in %s", rep.RelayConnect.Round(time.Millisecond))
-
-	home := peer.AddrInfo{ID: cfg.Home}
-	for _, a := range cfg.Relay.Addrs {
-		circuit, err := ma.NewMultiaddr("/p2p/" + cfg.Relay.ID.String() + "/p2p-circuit")
+	var reached []peer.AddrInfo
+	var errs []error
+	for _, r := range cfg.Relays {
+		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		err := h.Connect(cctx, r)
+		cancel()
 		if err != nil {
-			return rep, err
+			errs = append(errs, fmt.Errorf("relay %s: %w", short(r.ID), err))
+			logf("can't reach relay %s: %v", short(r.ID), err)
+			continue
 		}
-		home.Addrs = append(home.Addrs, a.Encapsulate(circuit))
+		if len(reached) == 0 {
+			rep.RelayConnect = time.Since(start)
+			logf("connected to relay %s in %s", short(r.ID), rep.RelayConnect.Round(time.Millisecond))
+		}
+		reached = append(reached, r)
 	}
+	if len(reached) == 0 {
+		return rep, fmt.Errorf("connect to relay: %w", errors.Join(errs...))
+	}
+
+	home := CircuitAddrs(reached, cfg.Home)
 	start = time.Now()
-	cctx, cancel = context.WithTimeout(ctx, 30*time.Second)
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	err = h.Connect(network.WithAllowLimitedConn(cctx, "relaytest"), home)
 	cancel()
 	if err != nil {

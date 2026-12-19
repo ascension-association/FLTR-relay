@@ -217,41 +217,45 @@ Build `relaytest` for each machine that runs a side (`go build ./cmd/relaytest`)
 At home, on a computer on the home network:
 
 ```sh
-relaytest home -relay /ip4/<relay IPv4>/udp/4001/quic-v1/p2p/<relay peer ID>
+relaytest home -relay /dnsaddr/relay.fltr.us
 ```
 
-It reserves a slot on the relay, prints its own peer ID and the command to run on the away side, and answers probes until stopped. Its key goes in `relaytest-home.key`, so its peer ID stays the same between runs. Give `-relay` once for each of the relay's addresses (IPv4 and IPv6, QUIC and TCP) to let libp2p pick.
+`/dnsaddr/relay.fltr.us` names every FLTR relay: relaytest reads the `_dnsaddr.relay.fltr.us` TXT records and uses each relay's IP addresses. `-relay` also takes one relay's address, ending in `/p2p/<peer ID>` (`/dnsaddr/relay.fltr.us/p2p/<peer ID>` picks one relay from the list), and can be given more than once. `-transport quic` or `tcp` and `-ip 4` or `6` keep only the addresses of one transport and IP version.
+
+It reserves a slot on every relay, as the appliance would, prints its own peer ID and the command to run on the away side, and answers probes until stopped. Its key goes in `relaytest-home.key`, so its peer ID stays the same between runs.
 
 Away, for example on a laptop tethered to a phone's mobile data:
 
 ```sh
-relaytest away -relay /ip4/<relay IPv4>/udp/4001/quic-v1/p2p/<relay peer ID> -home <home peer ID>
+relaytest away -relay /dnsaddr/relay.fltr.us -home <home peer ID>
 ```
 
-It connects to home through the relay, then sends a probe every 5 seconds for 2 minutes: a 512-byte request answered with 4 KiB, about the size of one of the appliance's API calls. Each line says how long the probe took and whether it went through the relay or directly, over QUIC or TCP, IPv4 or IPv6. At the end it prints a summary: how long connecting took, whether and when a direct connection appeared, and the median round trip each way. `-json` prints the summary as JSON instead, with times in milliseconds, for collecting runs.
+It connects to the relays it can reach, then to home through any of them, then sends a probe every 5 seconds for 2 minutes: a 512-byte request answered with 4 KiB, about the size of one of the appliance's API calls. Each line says how long the probe took and whether it went through the relay or directly, over QUIC or TCP, IPv4 or IPv6. At the end it prints a summary: how long connecting took, whether and when a direct connection appeared, and the median round trip each way. `-json` prints the summary as JSON instead, with times in milliseconds, for collecting runs.
 
-| Flag            | Side | Default              | What it does                                          |
-| --------------- | ---- | -------------------- | ----------------------------------------------------- |
-| `-relay`        | both |                      | Relay address ending in `/p2p/<peer ID>`; repeatable. |
-| `-home`         | away |                      | The home side's peer ID.                              |
-| `-duration`     | away | `2m`                 | How long to keep probing.                             |
-| `-interval`     | away | `5s`                 | Time between probes.                                  |
-| `-json`         | away |                      | Print the report as JSON.                             |
-| `-key`          | home | `relaytest-home.key` | Identity key file, created if missing.                |
-| `-port`         | both | `0` (any free port)  | Port to listen on.                                    |
-| `-no-holepunch` | both |                      | Never try a direct connection.                        |
+| Flag            | Side | Default              | What it does                                                                       |
+| --------------- | ---- | -------------------- | ---------------------------------------------------------------------------------- |
+| `-relay`        | both |                      | Relay address ending in `/p2p/<peer ID>`, or `/dnsaddr/relay.fltr.us`; repeatable. |
+| `-transport`    | both |                      | Use only the relays' `quic` or `tcp` addresses.                                    |
+| `-ip`           | both |                      | Use only the relays' IPv4 (`4`) or IPv6 (`6`) addresses.                           |
+| `-home`         | away |                      | The home side's peer ID.                                                           |
+| `-duration`     | away | `2m`                 | How long to keep probing.                                                          |
+| `-interval`     | away | `5s`                 | Time between probes.                                                               |
+| `-json`         | away |                      | Print the report as JSON.                                                          |
+| `-key`          | home | `relaytest-home.key` | Identity key file, created if missing.                                             |
+| `-port`         | both | `0` (any free port)  | Port to listen on.                                                                 |
+| `-no-holepunch` | both |                      | Never try a direct connection.                                                     |
 
-### Check the live relay
+### Check the live relays
 
-`relaytest check` runs both sides in one process: it reserves a slot on the relay with a fresh key, then sends 3 probes to itself through the relay, with hole punching off. It exits non-zero if any probe doesn't get through, so it works as a monitor:
+`relaytest check` checks each relay in turn, running both sides in one process: it reserves a slot on the relay with a fresh key, then sends 3 probes to itself through the relay, with hole punching off. It exits non-zero if any relay fails, or if the addresses name fewer relays than `-min-relays`, so it works as a monitor:
 
 ```sh
-relaytest check -relay /dns4/relay.fltr.us/udp/4001/quic-v1/p2p/<relay peer ID>
+relaytest check -relay /dnsaddr/relay.fltr.us -min-relays 2 -transport quic -ip 6
 ```
 
-It also prints what the relay runs, from the relay's libp2p user agent: `relay runs fltr-relay/0.2.2 firmware/1.0.1 ramekind/v0.4.6 ipv4-config/ok`. The relay asks ramekind for the firmware and ramekind versions at startup over the agent socket in its container (ramekind v0.4.6 and later), since its device API is on loopback only; a firmware update reboots it, so the line is always current. `firmware-pending/<version>` shows firmware waiting for its test boot. Anyone who connects to the relay can read this line, as they could its release version before.
+It also prints what each relay runs, from the relay's libp2p user agent: `relay runs fltr-relay/0.2.2 firmware/1.0.2 ramekind/v0.4.6 ipv4-config/ok`. The relay asks ramekind for the firmware and ramekind versions at startup over the agent socket in its container (ramekind v0.4.6 and later), since its device API is on loopback only; a firmware update reboots it, so the line is always current. `firmware-pending/<version>` shows firmware waiting for its test boot. Anyone who connects to the relay can read this line, as they could its release version before.
 
-The `relay-check` workflow runs it every 15 minutes against relay.fltr.us, over QUIC and over TCP, and GitHub emails whoever last changed its schedule when a run fails. GitHub's runners have no IPv6, so the workflow checks IPv4 only. GitHub turns off scheduled workflows in a repository with no activity for 60 days; Renovate's updates keep this one active.
+The `relay-check` workflow runs it every 15 minutes against every relay in `/dnsaddr/relay.fltr.us`, over QUIC and over TCP, wanting at least 2 relays, and GitHub emails whoever last changed its schedule when a run fails. GitHub's runners have no IPv6, so the workflow checks IPv4 only. GitHub turns off scheduled workflows in a repository with no activity for 60 days; Renovate's updates keep this one active.
 
 ### On an Android phone
 
@@ -270,7 +274,7 @@ chmod +x ~/relaytest-android
 
 For a mobile-data run, turn Wi-Fi off first. Android doesn't let apps list the phone's addresses, so go-libp2p would log `failed to resolve local interface addresses` every minute. The Android build drops that one message: the phone learns its public address from the relay, which is all hole punching needs.
 
-Android also has no `/etc/resolv.conf`, which Go's own resolver needs, so the Android build sends DNS lookups to Safe Surfer's resolvers. That's what lets `-relay /dns/relay.fltr.us/...` work on the phone.
+Android also has no `/etc/resolv.conf`, which Go's own resolver needs, so the Android build sends DNS lookups to Safe Surfer's resolvers. That's what lets `-relay /dnsaddr/relay.fltr.us` and `/dns/relay.fltr.us/...` work on the phone. With mobile data on and Wi-Fi off, `./relaytest-android check -relay /dnsaddr/relay.fltr.us -ip 6` checks every relay over IPv6.
 
 ## Develop
 

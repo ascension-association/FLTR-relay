@@ -39,7 +39,7 @@ func TestRelayedProbes(t *testing.T) {
 			defer s.Close()
 			info := peer.AddrInfo{ID: s.Host.ID(), Addrs: s.Host.Addrs()}
 
-			h, err := relaytest.StartHome(relaytest.HomeConfig{Key: newKey(t), Relay: info, NoHolePunch: true, Log: t.Logf})
+			h, err := relaytest.StartHome(relaytest.HomeConfig{Key: newKey(t), Relays: []peer.AddrInfo{info}, NoHolePunch: true, Log: t.Logf})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -49,7 +49,7 @@ func TestRelayedProbes(t *testing.T) {
 			waitReservation(t, ctx, s)
 
 			rep, err := relaytest.RunAway(ctx, relaytest.AwayConfig{
-				Relay: info, Home: h.ID(), Duration: 500 * time.Millisecond, Interval: 100 * time.Millisecond,
+				Relays: []peer.AddrInfo{info}, Home: h.ID(), Duration: 500 * time.Millisecond, Interval: 100 * time.Millisecond,
 				NoHolePunch: true, Log: t.Logf,
 			})
 			if err != nil {
@@ -81,7 +81,7 @@ func TestCircuitLimit(t *testing.T) {
 	}
 	defer s.Close()
 	info := peer.AddrInfo{ID: s.Host.ID(), Addrs: s.Host.Addrs()}
-	h, err := relaytest.StartHome(relaytest.HomeConfig{Key: newKey(t), Relay: info, NoHolePunch: true})
+	h, err := relaytest.StartHome(relaytest.HomeConfig{Key: newKey(t), Relays: []peer.AddrInfo{info}, NoHolePunch: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestCircuitLimit(t *testing.T) {
 	defer cancel()
 	waitReservation(t, ctx, s)
 	rep, err := relaytest.RunAway(ctx, relaytest.AwayConfig{
-		Relay: info, Home: h.ID(), Duration: 300 * time.Millisecond, Interval: 100 * time.Millisecond, NoHolePunch: true,
+		Relays: []peer.AddrInfo{info}, Home: h.ID(), Duration: 300 * time.Millisecond, Interval: 100 * time.Millisecond, NoHolePunch: true,
 	})
 	if err != nil {
 		t.Fatal(err)

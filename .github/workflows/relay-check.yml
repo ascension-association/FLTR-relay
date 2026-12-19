@@ -1,8 +1,11 @@
 name: relay-check
-# Every 15 minutes, check that the live relay at relay.fltr.us carries traffic:
-# relaytest check reserves a slot on it and sends probes through it, over QUIC
-# and over TCP. A failed run emails whoever last changed this schedule.
-# GitHub's runners are IPv4 only, so IPv6 isn't checked here.
+# Every 15 minutes, check that every FLTR relay carries traffic: relaytest
+# check resolves /dnsaddr/relay.fltr.us (the _dnsaddr.relay.fltr.us TXT
+# records list each relay's addresses), then for each relay reserves a slot
+# and sends probes through it, over QUIC and over TCP. It fails if any relay
+# fails, or if the list names fewer than MIN_RELAYS relays. A failed run
+# emails whoever last changed this schedule. GitHub's runners are IPv4 only,
+# so IPv6 isn't checked here.
 on:
   schedule:
     - cron: "*/15 * * * *"
@@ -12,7 +15,8 @@ permissions:
   contents: read
 
 env:
-  RELAY_ID: 12D3KooWR7gedpitda16WRhgbLBWqM5XHrmz8EzBLScJSSrrxo8V
+  RELAYS: /dnsaddr/relay.fltr.us
+  MIN_RELAYS: 2
 
 jobs:
   check:
@@ -25,7 +29,7 @@ jobs:
           go-version-file: go.mod
       - run: go build -o relaytest ./cmd/relaytest
       - name: QUIC
-        run: ./relaytest check -relay "/dns4/relay.fltr.us/udp/4001/quic-v1/p2p/$RELAY_ID"
+        run: ./relaytest check -relay "$RELAYS" -min-relays "$MIN_RELAYS" -transport quic -ip 4
       - name: TCP
         if: ${{ !cancelled() }}
-        run: ./relaytest check -relay "/dns4/relay.fltr.us/tcp/4001/p2p/$RELAY_ID"
+        run: ./relaytest check -relay "$RELAYS" -min-relays "$MIN_RELAYS" -transport tcp -ip 4

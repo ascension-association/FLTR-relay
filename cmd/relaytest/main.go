@@ -7,11 +7,14 @@
 //
 // Run home on a computer at home; it prints its peer ID. Run away elsewhere,
 // such as on a laptop tethered to a phone's mobile data. A relay address is
-// one of the lines the relay prints at startup, ending in /p2p/<peer ID>;
-// give -relay more than once for the relay's other addresses.
+// one of the lines the relay prints at startup, ending in /p2p/<peer ID>, or
+// /dnsaddr/relay.fltr.us, whose TXT records list every FLTR relay; give
+// -relay more than once for more addresses. -transport and -ip keep only the
+// relay addresses of one transport and IP version.
 //
-// check runs both sides in one process and exits non-zero if the relay
-// doesn't carry a few probes between them, for monitoring.
+// check runs both sides in one process for each relay in turn, and exits
+// non-zero if any relay doesn't carry a few probes between them, for
+// monitoring.
 package main
 
 import (
@@ -29,6 +32,7 @@ import (
 
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
+	ma "github.com/multiformats/go-multiaddr"
 
 	"github.com/ascension-association/FLTR-relay/internal/keyfile"
 	"github.com/ascension-association/FLTR-relay/internal/relaytest"
@@ -72,15 +76,32 @@ func usage() {
 	os.Exit(2)
 }
 
+// relayFlags adds -relay, -transport and -ip to fl, and returns a function
+// that resolves them, after fl is parsed, into the relays they name.
+func relayFlags(fl *flag.FlagSet) (relays *list, resolve func(context.Context) ([]peer.AddrInfo, error)) {
+	relays = &list{}
+	fl.Var(relays, "relay", "relay address ending in /p2p/<peer ID>, or /dnsaddr/relay.fltr.us for every FLTR relay (repeatable)")
+	transport := fl.String("transport", "", "use only the relays' quic or tcp addresses")
+	ip := fl.Int("ip", 0, "use only the relays' IPv4 (4) or IPv6 (6) addresses")
+	return relays, func(ctx context.Context) ([]peer.AddrInfo, error) {
+		f := relaytest.Filter{Transport: *transport, IP: *ip}
+		if err := f.Check(); err != nil {
+			return nil, err
+		}
+		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		return relaytest.ResolveRelays(rctx, nil, *relays, f)
+	}
+}
+
 func home(ctx context.Context, args []string) error {
 	fl := flag.NewFlagSet("home", flag.ExitOnError)
-	var relays list
-	fl.Var(&relays, "relay", "relay address ending in /p2p/<peer ID> (repeatable)")
+	relays, resolve := relayFlags(fl)
 	keyPath := fl.String("key", "relaytest-home.key", "identity key file, created if missing; it keeps the home peer ID the same between runs")
 	port := fl.Int("port", 0, "port to listen on (0: any free port)")
 	noPunch := fl.Bool("no-holepunch", false, "never try a direct connection")
 	_ = fl.Parse(args)
-	r, err := relaytest.ParseRelay(relays)
+	rs, err := resolve(ctx)
 	if err != nil {
 		return err
 	}
@@ -88,14 +109,14 @@ func home(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	h, err := relaytest.StartHome(relaytest.HomeConfig{Key: key, Relay: r, Port: *port, Log: log.Printf, NoHolePunch: *noPunch})
+	h, err := relaytest.StartHome(relaytest.HomeConfig{Key: key, Relays: rs, Port: *port, Log: log.Printf, NoHolePunch: *noPunch})
 	if err != nil {
 		return err
 	}
 	defer h.Close()
-	log.Printf("home peer ID %s; waiting for a reservation on the relay", h.ID())
+	log.Printf("home peer ID %s; waiting for a reservation on %s", h.ID(), relayCount(len(rs)))
 	wctx, cancel := context.WithTimeout(ctx, time.Minute)
-	circuit, err := relaytest.WaitCircuit(wctx, h)
+	circuit, err := relaytest.WaitCircuit(wctx, h, len(rs))
 	cancel()
 	if err != nil {
 		// libp2p lists no relay address for a relay on a private address,
@@ -105,15 +126,14 @@ func home(ctx context.Context, args []string) error {
 	for _, a := range circuit {
 		log.Printf("reachable at %s/p2p/%s", a, h.ID())
 	}
-	log.Printf("ready; on the away machine run:\n  relaytest away %s-home %s", relayFlags(relays), h.ID())
+	log.Printf("ready; on the away machine run:\n  relaytest away %s-home %s", relayArgs(*relays), h.ID())
 	<-ctx.Done()
 	return nil
 }
 
 func away(ctx context.Context, args []string) error {
 	fl := flag.NewFlagSet("away", flag.ExitOnError)
-	var relays list
-	fl.Var(&relays, "relay", "relay address ending in /p2p/<peer ID> (repeatable)")
+	_, resolve := relayFlags(fl)
 	homeID := fl.String("home", "", "the home side's peer ID")
 	duration := fl.Duration("duration", 2*time.Minute, "how long to keep probing")
 	interval := fl.Duration("interval", 5*time.Second, "time between probes")
@@ -121,7 +141,7 @@ func away(ctx context.Context, args []string) error {
 	noPunch := fl.Bool("no-holepunch", false, "never try a direct connection")
 	asJSON := fl.Bool("json", false, "print the report as JSON")
 	_ = fl.Parse(args)
-	r, err := relaytest.ParseRelay(relays)
+	rs, err := resolve(ctx)
 	if err != nil {
 		return err
 	}
@@ -130,7 +150,7 @@ func away(ctx context.Context, args []string) error {
 		return fmt.Errorf("-home: %w", err)
 	}
 	rep, err := relaytest.RunAway(ctx, relaytest.AwayConfig{
-		Relay: r, Home: hid, Duration: *duration, Interval: *interval,
+		Relays: rs, Home: hid, Duration: *duration, Interval: *interval,
 		Port: *port, Log: log.Printf, NoHolePunch: *noPunch,
 	})
 	if err != nil {
@@ -158,30 +178,55 @@ func away(ctx context.Context, args []string) error {
 	return nil
 }
 
-// check reserves a slot on the relay as a home side with a fresh key, then
-// probes it through the relay as an away side. Hole punching is off, so every
-// probe crosses the relay.
+// check checks each relay in turn: it reserves a slot on the relay as a home
+// side with a fresh key, then probes it through the relay as an away side.
+// Hole punching is off, so every probe crosses the relay.
 func check(ctx context.Context, args []string) error {
 	fl := flag.NewFlagSet("check", flag.ExitOnError)
-	var relays list
-	fl.Var(&relays, "relay", "relay address ending in /p2p/<peer ID> (repeatable)")
-	probes := fl.Int("probes", 3, "how many probes must cross the relay")
+	_, resolve := relayFlags(fl)
+	probes := fl.Int("probes", 3, "how many probes must cross each relay")
+	minRelays := fl.Int("min-relays", 1, "fail if the relay addresses name fewer relays than this")
 	_ = fl.Parse(args)
-	r, err := relaytest.ParseRelay(relays)
+	rs, err := resolve(ctx)
 	if err != nil {
 		return err
 	}
+	if len(rs) < *minRelays {
+		return fmt.Errorf("the relay addresses name %s, want at least %d", relayCount(len(rs)), *minRelays)
+	}
+	var failed []string
+	for _, r := range rs {
+		name := describe(r)
+		if len(rs) > 1 {
+			log.Printf("relay %s", name)
+		}
+		if err := checkOne(ctx, r, *probes); err != nil {
+			log.Printf("FAIL: %v", err)
+			failed = append(failed, name)
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("%d of %s failed: %s", len(failed), relayCount(len(rs)), strings.Join(failed, ", "))
+	}
+	if len(rs) > 1 {
+		log.Printf("ok: all %d relays", len(rs))
+	}
+	return nil
+}
+
+func checkOne(ctx context.Context, r peer.AddrInfo, probes int) error {
 	key, _, err := crypto.GenerateEd25519Key(rand.Reader)
 	if err != nil {
 		return err
 	}
-	h, err := relaytest.StartHome(relaytest.HomeConfig{Key: key, Relay: r, NoHolePunch: true})
+	relays := []peer.AddrInfo{r}
+	h, err := relaytest.StartHome(relaytest.HomeConfig{Key: key, Relays: relays, NoHolePunch: true})
 	if err != nil {
 		return err
 	}
 	defer h.Close()
 	wctx, cancel := context.WithTimeout(ctx, time.Minute)
-	_, err = relaytest.WaitCircuit(wctx, h)
+	_, err = relaytest.WaitCircuit(wctx, h, 1)
 	cancel()
 	if err != nil {
 		return err
@@ -193,21 +238,42 @@ func check(ctx context.Context, args []string) error {
 	}
 	const interval = 2 * time.Second
 	rep, err := relaytest.RunAway(ctx, relaytest.AwayConfig{
-		Relay: r, Home: h.ID(), Duration: time.Duration(*probes-1)*interval + interval/2,
+		Relays: relays, Home: h.ID(), Duration: time.Duration(probes-1)*interval + interval/2,
 		Interval: interval, Log: log.Printf, NoHolePunch: true,
 	})
 	if err != nil {
 		return err
 	}
-	if rep.Failures > 0 || len(rep.Probes) < *probes {
-		return fmt.Errorf("%d of %d probes crossed the relay", len(rep.Probes), *probes)
+	if rep.Failures > 0 || len(rep.Probes) < probes {
+		return fmt.Errorf("%d of %d probes crossed the relay", len(rep.Probes), probes)
 	}
 	m, _ := rep.Median(true)
 	log.Printf("ok: %d probes through the relay, median %s", len(rep.Probes), m.Round(time.Millisecond))
 	return nil
 }
 
-func relayFlags(relays []string) string {
+// describe names a relay by its peer ID's end and its first IP address.
+func describe(r peer.AddrInfo) string {
+	id := r.ID.String()
+	name := "…" + id[len(id)-8:]
+	for _, a := range r.Addrs {
+		for _, code := range []int{ma.P_IP4, ma.P_IP6} {
+			if ip, err := a.ValueForProtocol(code); err == nil {
+				return name + " at " + ip
+			}
+		}
+	}
+	return name
+}
+
+func relayCount(n int) string {
+	if n == 1 {
+		return "1 relay"
+	}
+	return fmt.Sprintf("%d relays", n)
+}
+
+func relayArgs(relays []string) string {
 	var b strings.Builder
 	for _, r := range relays {
 		b.WriteString("-relay " + r + " ")
