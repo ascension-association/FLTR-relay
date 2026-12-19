@@ -43,4 +43,4 @@ Stage: final
     # the same. /data/ipv6.json, if there, holds this relay's static IPv6
     # address, which the relay sets itself. Counters go to the container log
     # (`ramekin logs`).
-    exec /usr/bin/fltr-relay -key /data/relay.key -ipv6-config /data/ipv6.json "$@"
+    exec /usr/bin/fltr-relay -key /data/relay.key -ipv6-config /data/ipv6.json -ipv4-config /data/ipv4.json "$@"

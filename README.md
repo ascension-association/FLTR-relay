@@ -93,6 +93,8 @@ The journal shows the relay's peer ID and addresses, each ending in `/p2p/<peer 
 | `-max-reservations-per-ip` | `8`         | Most reservations from one IP address.                                       |
 | `-max-circuits`            | `16`        | Most relayed connections open to one peer.                                   |
 | `-ipv6-config`             |             | JSON file with a static IPv6 address to set (see below); missing: no change. |
+| `-ipv4-config`             |             | JSON file gokrazy reads its static IPv4 setup from at boot (see below).      |
+| `-ipv4-iface`              | `eth0`      | Interface whose IPv4 setup `-ipv4-config` saves.                             |
 | `-stats`                   | `10m`       | How often to print counters; `0` prints them only on `SIGUSR1`.              |
 | `-version`                 |             | Print the version and exit.                                                  |
 
@@ -115,17 +117,21 @@ ramekin device init -target amd64 -health-tcp 127.0.0.1:4001 relay
 This writes `~/gokrazy/relay/config.json`, which holds secrets and stays out of git. Edit it before building a disk image:
 
 - **Close the device API.** In the ramekind package's `/etc/ramekin/device.json`, set `"listen": "127.0.0.1:8095"`. A relay has only public addresses and never needs `ramekin push`; it takes updates by polling its channel. gokrazy's own web interface listens only on private addresses, so on a relay it isn't reachable at all.
-- **Static addressing.** VPSes often have a static address rather than DHCP. Give gokrazy's DHCP client the address as JSON instead, with the netmask base64-encoded (`////gA==` is /25, `////AA==` is /24):
+- **Static IPv4.** VPSes often have a static address rather than DHCP. gokrazy's DHCP client takes a static setup instead, as JSON or as a file holding the JSON. Relays point it at a file on `/perm`, so each relay keeps its own address while running the same firmware:
 
   ```json
   "github.com/gokrazy/gokrazy/cmd/dhcp": {
-    "CommandLineFlags": [
-      "-static_network_config={\"IP\":\"192.0.2.10\",\"Netmask\":\"////gA==\",\"Router\":\"192.0.2.1\",\"DNS\":[\"4.150.168.57\",\"104.197.28.121\"]}"
-    ]
+    "CommandLineFlags": ["-static_network_config=/perm/ramekin/data/ipv4.json"]
   }
   ```
 
-  The DNS servers are [Safe Surfer](https://safesurfer.io/)'s, as on the appliance.
+  The file is `/data/ipv4.json` to the relay, with the netmask base64-encoded (`////gA==` is /25, `////AA==` is /24):
+
+  ```json
+  {"IP":"192.0.2.10","Netmask":"////gA==","Router":"192.0.2.1","DNS":["4.150.168.57","104.197.28.121"]}
+  ```
+
+  The DNS servers are [Safe Surfer](https://safesurfer.io/)'s, as on the appliance. gokrazy mounts `/perm` before it starts the network, but if the file is missing or invalid the relay has no IPv4 at all, so the relay looks after it: at startup, if the file is missing or invalid, it saves the setup it's running with. Its user agent ends `ipv4-config/ok` once the file is good, or `ipv4-config/missing` if it couldn't save it. Firmware that reads the file must only reach relays that report `ok`. On a new relay, write the file to `/perm` with its identity (see below).
 
 - **Static IPv6.** gokrazy sets up IPv6 only from router advertisements, and hosts that assign static IPv6 (RackNerd among them) don't send usable ones. The relay sets the address itself, from `/data/ipv6.json` on the device (`/perm/ramekin/data/ipv6.json`), so each relay keeps its own address while running the same release and firmware:
 
@@ -173,7 +179,7 @@ With firmware updates, a relay pulls new OS images (kernel, gokrazy, ramekind an
 2. Boot the relay's image in QEMU with `-uuid <that UUID>` and `"listen": ":8095"`, forward port 8095, and claim it: `ramekin device claim relay http://127.0.0.1:18095`. Commit the new line in `keys/recipients.txt`.
 3. From the claimed disk's `/perm`, keep `ramekin/identity/` and `gokr-pw.txt` (`debugfs -R "rdump /ramekin/identity out"` reads them without mounting). Keep them somewhere that survives a reboot, not `/tmp`: the identity's private keys exist nowhere else, and losing them means claiming again.
 4. Make the fleet instance with `ramekin firmware init --from relay`. It keeps the relay's settings, including the loopback `listen`, and runs only ramekind, so static IPv6 comes from `/data/ipv6.json`.
-5. Build its disk image, then in rescue mode write the boot and root partitions, leaving `/perm` with `relay.key` in place, and put the identity on `/perm`. Write the partitions one by one (`dd` the image's partitions 1 to 3 to `/dev/vda1`–`vda3`), never the image's first 1104 MiB whole: that includes its partition table, which shrinks `/perm` back to the image's size. Rescue mode's e2fsprogs and kernel are too old for `/perm` (made with `orphan_file`), so bring static e2fsprogs 1.47 and write the files with `debugfs -w`: remove the old ones in one session, run `e2fsck -fy`, then write the new ones in another (one session doing both can leave two files sharing a block).
+5. Build its disk image, then in rescue mode write the boot and root partitions, leaving `/perm` with `relay.key` in place, and put the identity on `/perm`, with `ramekin/data/ipv4.json` and `ramekin/data/ipv6.json` on a new relay. Write the partitions one by one (`dd` the image's partitions 1 to 3 to `/dev/vda1`–`vda3`), never the image's first 1104 MiB whole: that includes its partition table, which shrinks `/perm` back to the image's size. Rescue mode's e2fsprogs and kernel are too old for `/perm` (made with `orphan_file`), so bring static e2fsprogs 1.47 and write the files with `debugfs -w`: remove the old ones in one session, run `e2fsck -fy`, then write the new ones in another (one session doing both can leave two files sharing a block).
 6. `ramekin firmware publish --version <n>` publishes firmware; the relay installs it with a test boot and goes back to the old image if it doesn't come up healthy. The kernel has no second copy, so try each firmware in QEMU with `ramekin firmware push` first.
 
 If the host ever changes the VPS's UUID, ramekind refuses the identity: the relay keeps running its release but takes no updates until it's claimed again.
@@ -217,7 +223,7 @@ It connects to home through the relay, then sends a probe every 5 seconds for 2 
 relaytest check -relay /dns4/relay.fltr.us/udp/4001/quic-v1/p2p/<relay peer ID>
 ```
 
-It also prints what the relay runs, from the relay's libp2p user agent: `relay runs fltr-relay/0.2.1 firmware/1.0.1 ramekind/v0.4.6`. The relay asks ramekind for the firmware and ramekind versions at startup over the agent socket in its container (ramekind v0.4.6 and later), since its device API is on loopback only; a firmware update reboots it, so the line is always current. `firmware-pending/<version>` shows firmware waiting for its test boot. Anyone who connects to the relay can read this line, as they could its release version before.
+It also prints what the relay runs, from the relay's libp2p user agent: `relay runs fltr-relay/0.2.2 firmware/1.0.1 ramekind/v0.4.6 ipv4-config/ok`. The relay asks ramekind for the firmware and ramekind versions at startup over the agent socket in its container (ramekind v0.4.6 and later), since its device API is on loopback only; a firmware update reboots it, so the line is always current. `firmware-pending/<version>` shows firmware waiting for its test boot. Anyone who connects to the relay can read this line, as they could its release version before.
 
 The `relay-check` workflow runs it every 15 minutes against relay.fltr.us, over QUIC and over TCP, and GitHub emails whoever last changed its schedule when a run fails. GitHub's runners have no IPv6, so the workflow checks IPv4 only. GitHub turns off scheduled workflows in a repository with no activity for 60 days; Renovate's updates keep this one active.
 

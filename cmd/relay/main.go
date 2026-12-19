@@ -8,6 +8,11 @@
 // that file, for hosts that assign static IPv6 and send no router
 // advertisements. On a ramekin relay the file is /data/ipv6.json, so each
 // relay keeps its own address while running the same release.
+//
+// With -ipv4-config, it makes sure that file holds the machine's IPv4 setup,
+// saving the running one if the file is missing. gokrazy's network setup
+// reads it at boot: on a ramekin relay it is /data/ipv4.json, which the
+// firmware names, so each relay keeps its own IPv4 address too.
 package main
 
 import (
@@ -25,6 +30,7 @@ import (
 	"github.com/ascension-association/FLTR-relay/internal/keyfile"
 	"github.com/ascension-association/FLTR-relay/internal/ramekin"
 	"github.com/ascension-association/FLTR-relay/internal/relay"
+	"github.com/ascension-association/FLTR-relay/internal/staticv4"
 	"github.com/ascension-association/FLTR-relay/internal/staticv6"
 	"github.com/ascension-association/FLTR-relay/internal/version"
 )
@@ -42,6 +48,8 @@ func main() {
 	flag.IntVar(&res.MaxReservationsPerIP, "max-reservations-per-ip", res.MaxReservationsPerIP, "most reservations from one IP address")
 	flag.IntVar(&res.MaxCircuits, "max-circuits", res.MaxCircuits, "most relayed connections open to one peer")
 	ipv6Config := flag.String("ipv6-config", "", "JSON file with a static IPv6 address to set: {\"iface\", \"address\", \"gateway\"}; a missing file leaves IPv6 alone")
+	ipv4Config := flag.String("ipv4-config", "", "JSON file gokrazy reads its static IPv4 setup from at boot; if missing or invalid, the running setup is saved there")
+	ipv4Iface := flag.String("ipv4-iface", "eth0", "interface whose IPv4 setup -ipv4-config saves")
 	statsEvery := flag.Duration("stats", 10*time.Minute, "how often to print counters (0: only on SIGUSR1)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
@@ -62,6 +70,19 @@ func main() {
 		}
 	}
 
+	// Whether this relay's IPv4 setup is saved for the next boot, for peers
+	// to read in the user agent: firmware that reads it must not reach a
+	// relay without it.
+	ipv4State := ""
+	if *ipv4Config != "" {
+		ipv4State = "ipv4-config/ok"
+		msg, err := staticv4.Ensure(*ipv4Config, *ipv4Iface, "/proc/net/route", "/etc/resolv.conf")
+		if err != nil {
+			ipv4State, msg = "ipv4-config/missing", err.Error()
+		}
+		log.Print(msg)
+	}
+
 	key, err := keyfile.Load(*keyPath)
 	if err != nil {
 		log.Fatal(err)
@@ -76,6 +97,9 @@ func main() {
 		agent = ramekin.UserAgent(version.Version, v)
 	}
 	cancel()
+	if ipv4State != "" {
+		agent += " " + ipv4State
+	}
 	addrs := hostopts.ListenAddrs(*port)
 	if *listen != "" {
 		addrs = split(*listen)
