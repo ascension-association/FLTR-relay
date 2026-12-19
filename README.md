@@ -6,6 +6,23 @@ The relay only forwards encrypted streams. It can't read them, holds no family d
 
 This repository is at phase 2 of the relay test. Phase 1 ran the relay and a test client as plain programs. Phase 2 packages the relay with [Ramekin](https://github.com/ascension-association/ramekin) on gokrazy, so a relay runs a read-only OS and updates itself from signed releases.
 
+## The relays
+
+FLTR runs two relays, on RackNerd VPSes:
+
+| Relay           | Where       | Peer ID                                                | Addresses                                 |
+| --------------- | ----------- | ------------------------------------------------------ | ----------------------------------------- |
+| `relay`         | Los Angeles | `12D3KooWR7gedpitda16WRhgbLBWqM5XHrmz8EzBLScJSSrrxo8V` | 192.3.216.149, 2607:5dc0:0:23::358a:4724  |
+| `relay-toronto` | Toronto     | `12D3KooWPeCxdWa4STFL8ai3vzScakiaJ32BjAreLrHg4YLH5YjL` | 96.44.136.39, 2605:6f08:2000:b::7350:85e5 |
+
+`relay.fltr.us` (A and AAAA) names the Los Angeles relay. Every relay is listed in `_dnsaddr.relay.fltr.us` TXT records, one per address, so clients can find them all with `/dnsaddr/relay.fltr.us`:
+
+```
+dnsaddr=/ip4/96.44.136.39/udp/4001/quic-v1/p2p/12D3KooWPeCxdWa4STFL8ai3vzScakiaJ32BjAreLrHg4YLH5YjL
+```
+
+with QUIC and TCP over IPv4 and IPv6 for each relay. Both relays run the same releases and firmware; each keeps its own addresses, identity and key on its `/perm`.
+
 ## What's here
 
 | Path            | What it is                                                                                                                             |
@@ -163,29 +180,33 @@ gok --parent_dir ~/gokrazy -i relay overwrite --full relay.img --target_storage_
 mkfs.ext4 -F -E offset=<offset> relay.img <blocks>
 ```
 
+gok prints the block count in KiB, and for a large `--target_storage_bytes` it can print a count that doesn't fill `/perm`: check the partition with `fdisk -l` and give `mkfs.ext4` half its sector count.
+
 gokrazy's `mkfs` package would format `/perm` on first boot instead, but it also formats it whenever `/perm` fails to mount, so it's left out.
 
 To try it locally, boot the image in QEMU with a virtio disk and network, as on a KVM VPS. The static address must then match QEMU's network (`10.0.2.15/24`, router `10.0.2.2`):
 
 ```sh
-qemu-system-x86_64 -enable-kvm -m 1024 -display none \
+qemu-system-x86_64 -enable-kvm -cpu host -m 1024 -display none \
   -drive file=relay.img,format=raw,if=virtio \
   -netdev user,id=n0,hostfwd=tcp:127.0.0.1:18181-:8181,hostfwd=udp:127.0.0.1:14001-:4001,hostfwd=tcp:127.0.0.1:14001-:4001 \
   -device virtio-net-pci,netdev=n0
 ```
 
-In QEMU the gokrazy web interface is at `http://127.0.0.1:18181/`, with the password in `config.json`.
+Give it `-cpu host`: Go builds the relay for x86-64-v2, which QEMU's default CPU model lacks, so the relay would exit at once and ramekind would mark the release bad. A VPS's CPU needs `sse4_2` and `popcnt` in `/proc/cpuinfo` for the same reason. In QEMU the gokrazy web interface is at `http://127.0.0.1:18181/`, with the password in `config.json`.
 
 ### Firmware updates
 
 With firmware updates, a relay pulls new OS images (kernel, gokrazy, ramekind and its settings) from the `relay-firmware` channel, as it pulls releases, so a VPS's rescue mode is needed only for its first install. ramekind takes firmware only on a claimed device, and claiming goes over the device API, which a relay keeps on loopback. So the claim happens in QEMU, posing as the VPS, and only the identity it creates goes to the VPS:
 
-1. In the VPS's rescue mode, read its hardware UUID: `cat /sys/class/dmi/id/product_uuid`. A claimed device's identity is bound to it.
-2. Boot the relay's image in QEMU with `-uuid <that UUID>` and `"listen": ":8095"`, forward port 8095, and claim it: `ramekin device claim relay http://127.0.0.1:18095`. Commit the new line in `keys/recipients.txt`.
+1. Read the VPS's hardware UUID: `cat /sys/class/dmi/id/product_uuid`, from its preinstalled OS or rescue mode. A claimed device's identity is bound to it.
+2. Boot the relay's image in QEMU with `-uuid <that UUID>` and `"listen": ":8095"`, forward port 8095, and claim it with its own name: `ramekin device claim <name> http://127.0.0.1:18095` (the LA relay is `relay`, Toronto `relay-toronto`). The pairing code is on the QEMU console. Commit the new line in `keys/recipients.txt`. The claim also gives the relay the fleet key, so it can install releases published before it.
 3. From the claimed disk's `/perm`, keep `ramekin/identity/` and `gokr-pw.txt` (`debugfs -R "rdump /ramekin/identity out"` reads them without mounting). Keep them somewhere that survives a reboot, not `/tmp`: the identity's private keys exist nowhere else, and losing them means claiming again.
-4. Make the fleet instance with `ramekin firmware init --from relay`. It keeps the relay's settings, including the loopback `listen`, and runs only ramekind, so static IPv6 comes from `/data/ipv6.json`.
-5. Build its disk image, then in rescue mode write the boot and root partitions, leaving `/perm` with `relay.key` in place, and put the identity on `/perm`, with `ramekin/data/ipv4.json` and `ramekin/data/ipv6.json` on a new relay. Write the partitions one by one (`dd` the image's partitions 1 to 3 to `/dev/vda1`–`vda3`), never the image's first 1104 MiB whole: that includes its partition table, which shrinks `/perm` back to the image's size. Rescue mode's e2fsprogs and kernel are too old for `/perm` (made with `orphan_file`), so bring static e2fsprogs 1.47 and write the files with `debugfs -w`: remove the old ones in one session, run `e2fsck -fy`, then write the new ones in another (one session doing both can leave two files sharing a block).
-6. `ramekin firmware publish --version <n>` publishes firmware; the relay installs it with a test boot and goes back to the old image if it doesn't come up healthy. The kernel has no second copy, so try each firmware in QEMU with `ramekin firmware push` first.
+4. The fleet instance, made once with `ramekin firmware init --from relay`, keeps the relay's settings, including the loopback `listen`, and runs only ramekind, so static IPv4 and IPv6 come from each relay's own `/perm`.
+5. Install it on the VPS, one of two ways:
+   - **A new VPS.** Build the fleet image at the VPS's disk size (`lsblk -b`), format its `/perm`, and write the identity, `gokr-pw.txt` and `ramekin/data/` (`ipv4.json`, `ipv6.json` and, to fix the relay's peer ID in advance, `relay.key`) with `debugfs -w` on the workstation. Boot it in QEMU with `-snapshot` and the VPS's UUID: a console without a pairing code means ramekind took the identity. Then in rescue mode, after checking with `lsblk` that `vda` is the VPS's disk, stream it over: `ssh root@<ip> 'gunzip -c | dd of=/dev/vda bs=4M conv=fsync' < relay.img.gz`.
+   - **A VPS already running a relay image**, keeping its `/perm`. Write the boot and root partitions one by one (`dd` the image's partitions 1 to 3 to `/dev/vda1`–`vda3`), never the image's first 1104 MiB whole: that includes its partition table, which shrinks `/perm` back to the image's size. Rescue mode's e2fsprogs and kernel are too old for `/perm` (made with `orphan_file`), so bring static e2fsprogs 1.47 and write the identity with `debugfs -w`: remove the old files in one session, run `e2fsck -fy`, then write the new ones in another (one session doing both can leave two files sharing a block).
+6. `ramekin firmware publish --version <n>` publishes firmware to every relay; each installs it with a test boot and goes back to the old image if it doesn't come up healthy. The kernel has no second copy, so try each firmware in QEMU first.
 
 If the host ever changes the VPS's UUID, ramekind refuses the identity: the relay keeps running its release but takes no updates until it's claimed again.
 
